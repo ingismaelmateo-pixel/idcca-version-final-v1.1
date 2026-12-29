@@ -1,21 +1,37 @@
-import { NextResponse } from 'next/server';
-import type { NextRequest } from 'next/server';
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
 
-// Rutas públicas que no requieren login
-const publicPaths = ['/login', '/api/auth/login', '/api/auth/me'];
+// Rutas públicas que no requieren autenticación
+const publicPaths = [
+  "/login",
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/me",
+  "/api/auth/logout",
+  "/api/auth/forgot-password",
+  "/api/auth/google",
+  "/api/health",
+  "/images/",
+  "/assets/",
+];
+
+const staticAssetPattern = /\.(?:png|jpg|jpeg|gif|svg|webp|ico|woff2?|ttf|css|js|map)$/i;
 
 export function middleware(request: NextRequest) {
   const path = request.nextUrl.pathname;
-  const token = request.cookies.get('auth_token')?.value;
+  const token = request.cookies.get("auth_token")?.value;
 
-  // Si es una ruta pública, permitir acceso
-  if (publicPaths.some(p => path.startsWith(p))) {
+  // Permitir archivos estáticos y rutas públicas sin redirección
+  if (
+    publicPaths.some((p) => path === p || path.startsWith(p)) ||
+    staticAssetPattern.test(path)
+  ) {
     return NextResponse.next();
   }
 
   // Si no hay token y no es ruta pública, redirigir a login
   if (!token) {
-    const loginUrl = new URL('/login', request.url);
+    const loginUrl = new URL("/login", request.url);
     return NextResponse.redirect(loginUrl);
   }
 
@@ -24,12 +40,6 @@ export function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    /*
-     * Coincidir con todas las rutas excepto:
-     * - _next/static (archivos estáticos)
-     * - _next/image (archivos de optimización de imágenes)
-     * - favicon.ico (favicon)
-     */
-    '/((?!_next/static|_next/image|favicon.ico).*)',
+    "/((?!_next/static|_next/image|favicon.ico|images/|assets/).*)",
   ],
 };

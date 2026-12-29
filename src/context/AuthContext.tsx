@@ -16,7 +16,13 @@ interface User {
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  login: (username: string, password: string) => Promise<boolean>;
+  login: (username: string, password: string, rememberMe?: boolean) => Promise<boolean>;
+  register: (data: {
+    fullName: string;
+    username: string;
+    email: string;
+    password: string;
+  }) => Promise<boolean>;
   logout: () => Promise<void>;
 }
 
@@ -101,12 +107,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ⚡ 2. Login ultra fluido con almacenamiento instantáneo
-  const login = async (username: string, password: string) => {
+  const login = async (username: string, password: string, rememberMe = false) => {
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, rememberMe }),
       });
 
       if (!res.ok) {
@@ -129,10 +135,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error en login:", error);
       throw error;
     }
+  };
+
+  // ⚡ 2b. Registro de nueva cuenta
+  const register = async (payload: {
+    fullName: string;
+    username: string;
+    email: string;
+    password: string;
+  }) => {
+    const res = await fetch("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      let errorMessage = "Error al crear la cuenta";
+      try {
+        const errorData = await res.json();
+        errorMessage = errorData.error || errorMessage;
+      } catch {
+        errorMessage = `Error en el servidor (${res.status})`;
+      }
+      throw new Error(errorMessage);
+    }
+
+    const data = await res.json();
+    if (data?.user) {
+      setUser(data.user);
+      safeSetItem(STORAGE_KEY, JSON.stringify(toLightUser(data.user)));
+    }
+    return true;
   };
 
   // ⚡ 3. Cierre de sesión limpio e inmediato
@@ -149,7 +187,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
       {children}
     </AuthContext.Provider>
   );

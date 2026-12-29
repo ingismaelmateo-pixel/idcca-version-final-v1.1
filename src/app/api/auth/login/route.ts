@@ -1,7 +1,7 @@
 import { db } from "@/db";
 import { users, members } from "@/db/schema";
 import { NextRequest, NextResponse } from "next/server";
-import { eq, ilike } from "drizzle-orm";
+import { eq, ilike, or } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
 import jwt from "jsonwebtoken";
@@ -11,18 +11,28 @@ const JWT_SECRET = process.env.JWT_SECRET || "tu_clave_super_secreta_cambia_esto
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { username, password } = body;
+    const { username, password, rememberMe } = body;
 
     if (!username || !password) {
       return NextResponse.json(
-        { error: "Usuario y contraseña requeridos" },
+        { error: "Usuario o correo y contraseña requeridos" },
         { status: 400 }
       );
     }
 
-    const cleanUsername = String(username).trim();
+    if (!process.env.DATABASE_URL) {
+      return NextResponse.json(
+        {
+          error:
+            "Base de datos no configurada. Provisiona Cloud SQL o define DATABASE_URL para iniciar sesión con cuentas reales.",
+        },
+        { status: 503 }
+      );
+    }
 
-    // 1. Buscar el usuario en Neon DB
+    const cleanIdentifier = String(username).trim();
+
+    // 1. Buscar el usuario por username o correo electrónico
     const userResult = await db
       .select({
         id: users.id,
@@ -38,12 +48,16 @@ export async function POST(req: NextRequest) {
       })
       .from(users)
       .leftJoin(members, eq(users.memberId, members.id))
-      .where(ilike(users.username, cleanUsername))
+      .where(
+        or(
+          ilike(users.username, cleanIdentifier),
+          ilike(users.email, cleanIdentifier)
+        )
+      )
       .limit(1);
 
     const userData = userResult[0];
 
-    // 🛡️ 1.1 Validar existencia (Mensaje genérico para evitar enumeración de usuarios)
     if (!userData) {
       return NextResponse.json(
         { error: "Usuario o contraseña incorrectos" },
@@ -51,7 +65,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 🚀 1.2 Optimización de CPU: Verificar estado activo ANTES de ejecutar bcrypt
     if (!userData.isActive) {
       return NextResponse.json(
         { error: "Cuenta inactiva. Contacte al administrador." },
@@ -69,24 +82,27 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. Generar Token JWT
+    const isRemembered = Boolean(rememberMe);
+    const maxAgeSeconds = isRemembered ? 60 * 60 * 24 * 30 : 60 * 60 * 24 * 7;
+
     const token = jwt.sign(
-      { 
-        id: userData.id, 
-        memberId: userData.memberId, 
+      {
+        id: userData.id,
+        memberId: userData.memberId,
         role: userData.role,
-        username: userData.username 
+        username: userData.username,
       },
       JWT_SECRET,
-      { expiresIn: "7d" }
+      { expiresIn: isRemembered ? "30d" : "7d" }
     );
 
-    // 4. Guardar Cookie de Sesión (Sobrescribe directamente, sin llamados redundantes a delete)
+    // 4. Guardar Cookie de Sesión HTTP-only
     const cookieStore = await cookies();
     cookieStore.set("auth_token", token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
-      maxAge: 60 * 60 * 24 * 7, // 7 días
+      maxAge: maxAgeSeconds,
       path: "/",
     });
 

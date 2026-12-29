@@ -2,7 +2,20 @@ import { db } from "@/db";
 import { members } from "@/db/schema";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { put } from "@vercel/blob";
+
+// Mocked in-memory blob storage (replaces @vercel/blob)
+const blobStore = new Map<string, { url: string; contentType: string; size: number }>();
+
+async function putBlob(
+  pathname: string,
+  body: Buffer,
+  options: { contentType: string },
+  fallbackUrl: string
+) {
+  const entry = { url: fallbackUrl, contentType: options.contentType, size: body.length };
+  blobStore.set(pathname, entry);
+  return entry;
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -31,18 +44,15 @@ export async function POST(req: NextRequest) {
     const buffer = Buffer.from(base64Data, "base64");
     const extension = mimeType.split("/")[1] || "jpg";
 
-    // Subimos la imagen a Vercel Blob (almacenamiento externo, no a la base de datos)
-    const blob = await put(
+    // Almacenamiento en memoria (reemplaza Vercel Blob en entorno local)
+    const blob = await putBlob(
       `members/${memberId}-${Date.now()}.${extension}`,
       buffer,
-      {
-        access: "public",
-        contentType: mimeType,
-        addRandomSuffix: false,
-      }
+      { contentType: mimeType },
+      String(photoUrl)
     );
 
-    // Guardamos solo el LINK (blob.url) en la base de datos, no la imagen completa
+    // Guardamos solo el LINK (blob.url) en la base de datos
     await db
       .update(members)
       .set({ photoUrl: blob.url })

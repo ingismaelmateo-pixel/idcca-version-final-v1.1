@@ -24,7 +24,7 @@ export default function RootLayout({
           
           {/* PÁGINA DE LOGIN */}
           {isLoginPage ? (
-            <main className="min-h-screen w-full flex items-center justify-center bg-gradient-to-br from-indigo-900 via-blue-900 to-slate-900">
+            <main className="min-h-screen w-full bg-[#0b1f44]">
               {children}
             </main>
           ) : (
