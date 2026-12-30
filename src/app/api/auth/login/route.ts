@@ -1,38 +1,56 @@
-import { db } from "@/db";
+import { db, getDatabaseErrorMessage } from "@/db";
 import { users, members } from "@/db/schema";
+import {
+  AUTH_COOKIE_NAME,
+  getAuthCookieOptions,
+  isDatabaseConfigured,
+  signAuthToken,
+  toPublicUser,
+} from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { eq, ilike, or } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
-import jwt from "jsonwebtoken";
-
-const JWT_SECRET = process.env.JWT_SECRET || "tu_clave_super_secreta_cambia_esto";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { username, password, rememberMe } = body;
-
-    if (!username || !password) {
-      return NextResponse.json(
-        { error: "Usuario o correo y contraseña requeridos" },
-        { status: 400 }
-      );
-    }
-
-    if (!process.env.DATABASE_URL) {
+    if (!isDatabaseConfigured()) {
       return NextResponse.json(
         {
           error:
-            "Base de datos no configurada. Provisiona Cloud SQL o define DATABASE_URL para iniciar sesión con cuentas reales.",
+            "No hay conexión con Neon: falta configurar DATABASE_URL en Settings > Secrets.",
         },
         { status: 503 }
       );
     }
 
-    const cleanIdentifier = String(username).trim();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Solicitud inválida. Envía usuario y contraseña en JSON." },
+        { status: 400 }
+      );
+    }
 
-    // 1. Buscar el usuario por username o correo electrónico
+    const { username, password, rememberMe } = body as {
+      username?: unknown;
+      password?: unknown;
+      rememberMe?: unknown;
+    };
+
+    const cleanIdentifier = typeof username === "string" ? username.trim() : "";
+    const rawPassword = typeof password === "string" ? password : "";
+
+    if (!cleanIdentifier || !rawPassword) {
+      return NextResponse.json(
+        { error: "Ingresa tu usuario o correo electrónico y tu contraseña." },
+        { status: 400 }
+      );
+    }
+
+    const isRemembered = Boolean(rememberMe);
+    const maxAgeSeconds = isRemembered ? 60 * 60 * 24 * 30 : 60 * 60 * 24 * 7;
+
     const userResult = await db
       .select({
         id: users.id,
@@ -60,71 +78,67 @@ export async function POST(req: NextRequest) {
 
     if (!userData) {
       return NextResponse.json(
-        { error: "Usuario o contraseña incorrectos" },
+        { error: "El usuario o correo electrónico no existe en el sistema." },
         { status: 401 }
       );
     }
 
-    if (!userData.isActive) {
+    if (userData.isActive === false) {
       return NextResponse.json(
-        { error: "Cuenta inactiva. Contacte al administrador." },
+        {
+          error:
+            "Esta cuenta está desactivada. Contacta al administrador del sistema.",
+        },
         { status: 403 }
       );
     }
 
-    // 2. Verificar contraseña hash
-    const isValid = await bcrypt.compare(password, userData.passwordHash || "");
-    if (!isValid) {
+    if (!userData.passwordHash) {
       return NextResponse.json(
-        { error: "Usuario o contraseña incorrectos" },
+        {
+          error:
+            "Esta cuenta no tiene contraseña local configurada. Usa 'Continuar con Google' o solicita restablecimiento.",
+        },
         { status: 401 }
       );
     }
 
-    // 3. Generar Token JWT
-    const isRemembered = Boolean(rememberMe);
-    const maxAgeSeconds = isRemembered ? 60 * 60 * 24 * 30 : 60 * 60 * 24 * 7;
+    const isValid = await bcrypt.compare(rawPassword, userData.passwordHash);
+    if (!isValid) {
+      return NextResponse.json(
+        { error: "Contraseña incorrecta. Verifica tus credenciales e intenta nuevamente." },
+        { status: 401 }
+      );
+    }
 
-    const token = jwt.sign(
+    await db
+      .update(users)
+      .set({ lastLogin: new Date(), updatedAt: new Date() })
+      .where(eq(users.id, userData.id))
+      .catch((err) => {
+        console.warn("No se pudo actualizar last_login:", err);
+      });
+
+    const token = signAuthToken(
       {
         id: userData.id,
         memberId: userData.memberId,
-        role: userData.role,
+        role: userData.role || "user",
         username: userData.username,
       },
-      JWT_SECRET,
-      { expiresIn: isRemembered ? "30d" : "7d" }
+      maxAgeSeconds
     );
 
-    // 4. Guardar Cookie de Sesión HTTP-only
     const cookieStore = await cookies();
-    cookieStore.set("auth_token", token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: maxAgeSeconds,
-      path: "/",
-    });
+    cookieStore.set(AUTH_COOKIE_NAME, token, getAuthCookieOptions(maxAgeSeconds, req));
 
-    // 5. Respuesta limpia al frontend
     return NextResponse.json({
       success: true,
-      user: {
-        id: userData.id,
-        memberId: userData.memberId,
-        username: userData.username,
-        email: userData.email,
-        role: userData.role,
-        firstName: userData.firstName,
-        lastName: userData.lastName,
-        photoUrl: userData.photoUrl,
-      },
+      user: toPublicUser(userData),
     });
   } catch (error) {
     console.error("Error en POST /api/auth/login:", error);
-    return NextResponse.json(
-      { error: "Error interno del servidor" },
-      { status: 500 }
-    );
+    const dbErr = getDatabaseErrorMessage(error);
+    return NextResponse.json({ error: dbErr.message }, { status: dbErr.status });
   }
 }

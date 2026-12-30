@@ -2,8 +2,6 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { useRouter } from "next/navigation";
-import { Plus_Jakarta_Sans, Playfair_Display, Dancing_Script } from "next/font/google";
 import {
   Eye,
   EyeOff,
@@ -30,22 +28,6 @@ import {
   Clock,
   MapPin,
 } from "lucide-react";
-
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
-});
-
-const playfair = Playfair_Display({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  style: ["italic"],
-});
-
-const dancing = Dancing_Script({
-  subsets: ["latin"],
-  weight: ["600", "700"],
-});
 
 type Lang = "es" | "en";
 type AuthTab = "login" | "register";
@@ -294,8 +276,7 @@ function GoogleIcon() {
 }
 
 export default function LoginPage() {
-  const { login, register } = useAuth();
-  const router = useRouter();
+  const { user, loading: authLoading, login, register, refreshSession } = useAuth();
 
   const [lang, setLang] = useState<Lang>("es");
   const [langMenuOpen, setLangMenuOpen] = useState(false);
@@ -323,10 +304,15 @@ export default function LoginPage() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [dbError, setDbError] = useState("");
 
   // Modals
   const [activeModal, setActiveModal] = useState<InfoModalType>(null);
   const [googleMessage, setGoogleMessage] = useState("");
+  const [googleRedirectUri, setGoogleRedirectUri] = useState("");
+  const [copiedCallback, setCopiedCallback] = useState(false);
+  const oauthPopupRef = useRef<Window | null>(null);
+  const oauthPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Forgot password modal state
   const [forgotEmail, setForgotEmail] = useState("");
@@ -342,7 +328,6 @@ export default function LoginPage() {
   const t = copy[lang];
 
   useEffect(() => {
-    router.prefetch("/dashboard");
     queueMicrotask(() => {
       try {
         const saved = localStorage.getItem(REMEMBER_KEY);
@@ -354,7 +339,24 @@ export default function LoginPage() {
         // ignore storage access errors
       }
     });
-  }, [router]);
+
+    fetch("/api/auth/status", { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && data.databaseConfigured === false) {
+          setDbError(
+            "La base de datos Neon (DATABASE_URL) no está configurada en Settings > Secrets."
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!authLoading && user) {
+      window.location.replace("/dashboard");
+    }
+  }, [authLoading, user]);
 
   useEffect(() => {
     function handleOutside(event: MouseEvent) {
@@ -376,6 +378,57 @@ export default function LoginPage() {
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, []);
+
+  useEffect(() => {
+    const clearPoll = () => {
+      if (oauthPollRef.current) {
+        clearInterval(oauthPollRef.current);
+        oauthPollRef.current = null;
+      }
+    };
+
+    const handleOAuthMessage = async (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (oauthPopupRef.current && event.source !== oauthPopupRef.current) return;
+
+      const data = event.data;
+      if (!data || typeof data !== "object") return;
+
+      if (data.type === "OAUTH_AUTH_SUCCESS") {
+        clearPoll();
+        oauthPopupRef.current = null;
+        setGoogleLoading(false);
+        const signedInUser = await refreshSession();
+        if (signedInUser) {
+          setSuccess(t.loginSuccess);
+          window.location.assign("/dashboard");
+        } else {
+          setError(
+            lang === "es"
+              ? "Se completó el acceso con Google, pero el navegador no guardó la sesión. Verifica permitir cookies de terceros."
+              : "Google sign-in completed, but the session cookie could not be saved. Please allow third-party cookies."
+          );
+        }
+      } else if (data.type === "OAUTH_AUTH_ERROR") {
+        clearPoll();
+        oauthPopupRef.current = null;
+        setGoogleLoading(false);
+        setError(
+          typeof data.message === "string" && data.message
+            ? data.message
+            : lang === "es"
+              ? "No se pudo completar el inicio de sesión con Google."
+              : "Could not complete Google sign-in."
+        );
+      }
+    };
+
+    window.addEventListener("message", handleOAuthMessage);
+    return () => {
+      window.removeEventListener("message", handleOAuthMessage);
+      clearPoll();
+    };
+  }, [lang, refreshSession, t.loginSuccess]);
 
   const switchTab = (tab: AuthTab) => {
     setActiveTab(tab);
@@ -406,9 +459,9 @@ export default function LoginPage() {
 
       await login(identifier.trim(), password, rememberMe);
       setSuccess(t.loginSuccess);
-      router.replace("/dashboard");
+      window.location.assign("/dashboard");
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Credenciales incorrectas";
+      const msg = err instanceof Error ? err.message : "Error al iniciar sesión";
       setError(msg);
       setLoading(false);
     }
@@ -433,7 +486,7 @@ export default function LoginPage() {
         password: regPassword,
       });
       setSuccess(t.registerSuccess);
-      router.replace("/dashboard");
+      window.location.assign("/dashboard");
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Error al crear la cuenta";
       setError(msg);
@@ -443,25 +496,63 @@ export default function LoginPage() {
 
   const handleGoogleSignIn = async () => {
     setError("");
+    setSuccess("");
     setGoogleLoading(true);
     try {
-      const res = await fetch("/api/auth/google");
+      const res = await fetch("/api/auth/google", { credentials: "include" });
       const data = await res.json();
       if (res.ok && data?.url) {
-        window.location.href = data.url;
+        const popup = window.open(
+          data.url,
+          "idcca_google_oauth",
+          "width=600,height=700,menubar=no,toolbar=no,status=no"
+        );
+
+        if (!popup) {
+          setGoogleLoading(false);
+          setError(
+            lang === "es"
+              ? "Tu navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes e intenta nuevamente."
+              : "Your browser blocked the Google sign-in popup. Please allow popups and try again."
+          );
+          return;
+        }
+
+        oauthPopupRef.current = popup;
+        if (oauthPollRef.current) clearInterval(oauthPollRef.current);
+        oauthPollRef.current = setInterval(async () => {
+          if (popup.closed) {
+            if (oauthPollRef.current) {
+              clearInterval(oauthPollRef.current);
+              oauthPollRef.current = null;
+            }
+            oauthPopupRef.current = null;
+            const signedInUser = await refreshSession();
+            setGoogleLoading(false);
+            if (signedInUser) {
+              setSuccess(t.loginSuccess);
+              window.location.assign("/dashboard");
+            }
+          }
+        }, 600);
         return;
       }
+
+      setGoogleRedirectUri(
+        data?.redirectUri || `${window.location.origin}/api/auth/google/callback`
+      );
       setGoogleMessage(
         data?.error ||
-          "El acceso con Google requiere configurar GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en las variables de entorno."
+          "El acceso con Google requiere configurar GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en Settings > Secrets."
       );
       setActiveModal("google");
+      setGoogleLoading(false);
     } catch {
+      setGoogleRedirectUri(`${window.location.origin}/api/auth/google/callback`);
       setGoogleMessage(
         "No fue posible conectar con el servicio de autenticación de Google en este momento."
       );
       setActiveModal("google");
-    } finally {
       setGoogleLoading(false);
     }
   };
@@ -508,7 +599,7 @@ export default function LoginPage() {
 
   return (
     <div
-      className={`${jakarta.className} relative min-h-screen w-full overflow-x-hidden flex flex-col justify-between select-none sm:select-auto`}
+      className="font-['Plus_Jakarta_Sans',sans-serif] relative min-h-screen w-full overflow-x-hidden flex flex-col justify-between select-none sm:select-auto"
       style={{
         background:
           "linear-gradient(125deg, #061c4d 0%, #0d3276 42%, #294e85 68%, #d49649 100%)",
@@ -612,7 +703,7 @@ export default function LoginPage() {
           </p>
 
           <p
-            className={`${dancing.className} text-[32px] sm:text-[36px] xl:text-[42px] font-bold text-white leading-[1.15] mt-7 drop-shadow-[0_4px_16px_rgba(0,0,0,0.55)]`}
+            className="font-['Dancing_Script',cursive] text-[32px] sm:text-[36px] xl:text-[42px] font-bold text-white leading-[1.15] mt-7 drop-shadow-[0_4px_16px_rgba(0,0,0,0.55)]"
           >
             {t.mottoLine1}
             <br />
@@ -728,13 +819,13 @@ export default function LoginPage() {
           </div>
 
           {/* Feedback Banner */}
-          {error && (
+          {(error || dbError) && (
             <div
               role="alert"
               className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-950/60 border border-red-300/45 text-red-50 text-xs font-medium flex items-start gap-2 backdrop-blur-md"
             >
               <AlertCircle className="w-4 h-4 text-red-300 shrink-0 mt-0.5" />
-              <span>{error}</span>
+              <span>{error || dbError}</span>
             </div>
           )}
 
@@ -1056,7 +1147,7 @@ export default function LoginPage() {
         {/* RIGHT COLUMN — Bible Verse */}
         <section className="flex flex-col items-center justify-center text-center lg:pl-6 xl:pl-12 lg:pb-44">
           <blockquote
-            className={`${playfair.className} italic text-[20px] sm:text-[22px] xl:text-[24px] font-semibold leading-[1.45] text-[#0c2247] max-w-[330px] drop-shadow-[0_1px_14px_rgba(255,255,255,0.7)]`}
+            className="font-['Playfair_Display',serif] italic text-[20px] sm:text-[22px] xl:text-[24px] font-semibold leading-[1.45] text-[#0c2247] max-w-[330px] drop-shadow-[0_1px_14px_rgba(255,255,255,0.7)]"
           >
             {t.verse}
           </blockquote>
@@ -1064,7 +1155,7 @@ export default function LoginPage() {
           <div className="flex items-center justify-center gap-3 mt-4 w-full max-w-[260px]">
             <div className="h-[1.5px] flex-1 bg-[#16386e]/75" />
             <cite
-              className={`${playfair.className} not-italic italic text-[17px] font-bold text-[#0c2247] whitespace-nowrap drop-shadow-[0_1px_10px_rgba(255,255,255,0.65)]`}
+              className="font-['Playfair_Display',serif] not-italic italic text-[17px] font-bold text-[#0c2247] whitespace-nowrap drop-shadow-[0_1px_10px_rgba(255,255,255,0.65)]"
             >
               {t.verseRef}
             </cite>
@@ -1193,6 +1284,29 @@ export default function LoginPage() {
                 <p className="text-sm text-blue-100/85 mt-2 leading-relaxed">
                   {googleMessage}
                 </p>
+                {googleRedirectUri && (
+                  <div className="mt-4 p-3 rounded-xl bg-white/10 border border-white/20 space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-200">
+                      {lang === "es" ? "URL de retorno (Callback URI)" : "Authorized Redirect URI"}
+                    </p>
+                    <p className="text-[11px] text-white/90 break-all font-mono">
+                      {googleRedirectUri}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(googleRedirectUri).catch(() => undefined);
+                        setCopiedCallback(true);
+                        setTimeout(() => setCopiedCallback(false), 2000);
+                      }}
+                      className="text-[11px] font-semibold text-blue-200 hover:text-white underline underline-offset-2 cursor-pointer"
+                    >
+                      {copiedCallback
+                        ? lang === "es" ? "Copiado" : "Copied"
+                        : lang === "es" ? "Copiar URL" : "Copy URL"}
+                    </button>
+                  </div>
+                )}
                 <div className="mt-5 flex justify-end">
                   <button
                     type="button"

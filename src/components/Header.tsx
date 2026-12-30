@@ -1,8 +1,25 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { Search, Bell, Moon, Sun, Settings, LogOut, ChevronDown, Check, X, AlertCircle, Clock, User, BellRing, BellOff, UserCog } from "lucide-react";
+import { useState, useRef, useEffect, useSyncExternalStore } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { Search, Bell, Moon, Sun, Settings, LogOut, ChevronDown, Check, X, User, BellOff } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+
+function subscribeTheme(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener("idcca-theme-change", callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener("idcca-theme-change", callback);
+  };
+}
+
+function getThemeSnapshot(): boolean {
+  const savedTheme = localStorage.getItem("theme");
+  if (savedTheme === "dark") return true;
+  if (savedTheme === "light") return false;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
 
 interface HeaderProps {
   title: string;
@@ -67,11 +84,54 @@ const typeColors: Record<string, string> = {
   error: 'bg-red-500',
 };
 
+const pathTitles: Array<{ prefix: string; title: string }> = [
+  { prefix: "/dashboard", title: "Dashboard Principal" },
+  { prefix: "/miembros/agregar", title: "Agregar Miembro" },
+  { prefix: "/miembros/familia", title: "Árbol Familiar" },
+  { prefix: "/miembros", title: "Lista de Miembros" },
+  { prefix: "/visitantes", title: "Visitantes" },
+  { prefix: "/ministerios", title: "Ministerios" },
+  { prefix: "/escuela-biblica", title: "Escuela Bíblica" },
+  { prefix: "/escuela-dominical", title: "Escuela Dominical" },
+  { prefix: "/sermones", title: "Sermones" },
+  { prefix: "/biblioteca", title: "Biblioteca" },
+  { prefix: "/eventos", title: "Eventos" },
+  { prefix: "/asistencia", title: "Asistencia" },
+  { prefix: "/agenda-pastoral", title: "Agenda Pastoral" },
+  { prefix: "/finanzas", title: "Gestión Financiera" },
+  { prefix: "/tesoreria", title: "Tesorería" },
+  { prefix: "/inventario", title: "Inventario" },
+  { prefix: "/rrhh", title: "Recursos Humanos" },
+  { prefix: "/oraciones", title: "Oraciones" },
+  { prefix: "/consejeria", title: "Consejería" },
+  { prefix: "/comunicacion", title: "Comunicación" },
+  { prefix: "/anuncios", title: "Anuncios" },
+  { prefix: "/reportes", title: "Reportes" },
+  { prefix: "/documentos", title: "Gestión Documental" },
+  { prefix: "/configuracion", title: "Configuración" },
+];
+
 export default function Header({ title, onNavigate }: HeaderProps) {
   const { user, logout } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
   
-  // ✅ Estado del tema (modo oscuro)
-  const [darkMode, setDarkMode] = useState(false);
+  const navigateTo = (id: string) => {
+    onNavigate(id);
+    if (id === "settings" || id === "profile") {
+      router.push("/configuracion");
+    } else if (id === "notifications") {
+      router.push("/anuncios");
+    }
+  };
+
+  const resolvedTitle =
+    pathTitles.find((p) => pathname === p.prefix || pathname?.startsWith(`${p.prefix}/`))?.title ||
+    sectionTitles[title] ||
+    title;
+  
+  // ✅ Estado del tema (modo oscuro) sin hydration mismatch
+  const darkMode = useSyncExternalStore(subscribeTheme, getThemeSnapshot, () => false);
   
   // ✅ Notificaciones
   const [notifications, setNotifications] = useState<Notification[]>(defaultNotifications);
@@ -81,35 +141,19 @@ export default function Header({ title, onNavigate }: HeaderProps) {
   const notificationsRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
-  // ✅ Cargar tema del localStorage al iniciar
   useEffect(() => {
-    const savedTheme = localStorage.getItem('theme');
-    if (savedTheme === 'dark') {
-      setDarkMode(true);
+    if (darkMode) {
       document.documentElement.classList.add('dark');
-    } else if (savedTheme === 'light') {
-      setDarkMode(false);
-      document.documentElement.classList.remove('dark');
     } else {
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      setDarkMode(prefersDark);
-      if (prefersDark) {
-        document.documentElement.classList.add('dark');
-      }
+      document.documentElement.classList.remove('dark');
     }
-  }, []);
+  }, [darkMode]);
 
   // ✅ Manejador del modo oscuro
   const toggleDarkMode = () => {
     const newMode = !darkMode;
-    setDarkMode(newMode);
-    if (newMode) {
-      document.documentElement.classList.add('dark');
-      localStorage.setItem('theme', 'dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-      localStorage.setItem('theme', 'light');
-    }
+    localStorage.setItem('theme', newMode ? 'dark' : 'light');
+    window.dispatchEvent(new Event("idcca-theme-change"));
   };
 
   // ✅ Manejador para cerrar menús
@@ -177,7 +221,7 @@ export default function Header({ title, onNavigate }: HeaderProps) {
         <h1 className={`font-bold text-lg tracking-tight transition-colors duration-300 ${
           darkMode ? 'text-blue-400' : 'text-blue-900'
         }`}>
-          {sectionTitles[title] || title}
+          {resolvedTitle}
         </h1>
       </div>
 
@@ -305,7 +349,7 @@ export default function Header({ title, onNavigate }: HeaderProps) {
                   <button 
                     onClick={() => {
                       setShowNotifications(false);
-                      onNavigate("notifications");
+                      navigateTo("notifications");
                     }}
                     className={`text-xs font-semibold transition-colors ${
                       darkMode ? 'text-blue-400 hover:text-blue-300' : 'text-blue-600 hover:text-blue-800'
@@ -321,7 +365,7 @@ export default function Header({ title, onNavigate }: HeaderProps) {
 
         {/* Settings */}
         <button
-          onClick={() => onNavigate("settings")}
+          onClick={() => navigateTo("settings")}
           aria-label="Ir a Configuración"
           className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors duration-300 ${
             darkMode ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-500 hover:bg-gray-100'
@@ -389,7 +433,7 @@ export default function Header({ title, onNavigate }: HeaderProps) {
                 <button
                   onClick={() => {
                     setShowProfile(false);
-                    onNavigate("profile");
+                    navigateTo("profile");
                   }}
                   className={`w-full text-left px-3 py-2 text-xs font-medium rounded-lg flex items-center gap-2.5 transition-colors ${
                     darkMode ? 'text-gray-300 hover:bg-gray-700 hover:text-gray-200' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
@@ -400,7 +444,7 @@ export default function Header({ title, onNavigate }: HeaderProps) {
                 <button
                   onClick={() => {
                     setShowProfile(false);
-                    onNavigate("settings");
+                    navigateTo("settings");
                   }}
                   className={`w-full text-left px-3 py-2 text-xs font-medium rounded-lg flex items-center gap-2.5 transition-colors ${
                     darkMode ? 'text-gray-300 hover:bg-gray-700 hover:text-gray-200' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'

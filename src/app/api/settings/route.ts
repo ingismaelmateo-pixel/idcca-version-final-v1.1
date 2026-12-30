@@ -1,15 +1,20 @@
 import { db } from "@/db";
 import { users, auditLog } from "@/db/schema";
+import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { eq, desc, count } from "drizzle-orm";
-import bcrypt from 'bcryptjs';
+import bcrypt from "bcryptjs";
+import { cookies } from "next/headers";
 
-// ----------------------------------------------------------------------
-// GET: Obtener datos de Auditoría y Roles
-// ----------------------------------------------------------------------
-export async function GET(req: NextRequest) {
+export async function GET() {
   try {
-    // 1. Obtener los últimos 50 registros de auditoría
+    const cookieStore = await cookies();
+    const token = cookieStore.get(AUTH_COOKIE_NAME)?.value;
+    const decoded = token ? verifyAuthToken(token) : null;
+    if (!decoded) {
+      return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+    }
+
     const logs = await db
       .select({
         id: auditLog.id,
@@ -24,7 +29,6 @@ export async function GET(req: NextRequest) {
       .orderBy(desc(auditLog.createdAt))
       .limit(50);
 
-    // 2. Obtener el conteo de usuarios por rol (para la sección de Roles)
     const roleCounts = await db
       .select({
         role: users.role,
@@ -43,41 +47,43 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// ----------------------------------------------------------------------
-// POST: Cambiar contraseña del usuario
-// ----------------------------------------------------------------------
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { userId, currentPassword, newPassword } = body;
+    const cookieStore = await cookies();
+    const token = cookieStore.get(AUTH_COOKIE_NAME)?.value;
+    const decoded = token ? verifyAuthToken(token) : null;
+    if (!decoded) {
+      return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+    }
 
-    if (!userId || !currentPassword || !newPassword) {
+    const body = await req.json();
+    const { currentPassword, newPassword } = body;
+
+    if (!currentPassword || !newPassword) {
       return NextResponse.json({ error: "Faltan datos requeridos" }, { status: 400 });
     }
 
-    // 1. Buscar el usuario en la base de datos
+    const targetUserId = decoded.id;
     const user = await db
       .select()
       .from(users)
-      .where(eq(users.id, userId))
+      .where(eq(users.id, targetUserId))
       .limit(1);
 
     if (user.length === 0) {
       return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
     }
 
-    // 2. Verificar la contraseña actual
     const isValid = await bcrypt.compare(currentPassword, user[0].passwordHash || "");
     if (!isValid) {
       return NextResponse.json({ error: "La contraseña actual es incorrecta" }, { status: 401 });
     }
 
-    // 3. Hash de la nueva contraseña y actualizar
     const hashedPassword = await bcrypt.hash(newPassword, 10);
     await db
       .update(users)
-      .set({ passwordHash: hashedPassword })
-      .where(eq(users.id, userId));
+      .set({ passwordHash: hashedPassword, updatedAt: new Date() })
+      .where(eq(users.id, targetUserId));
 
     return NextResponse.json({ success: true, message: "Contraseña actualizada exitosamente" });
   } catch (error) {

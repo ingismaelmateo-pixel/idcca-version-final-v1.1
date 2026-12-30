@@ -1,13 +1,18 @@
-import { db } from "@/db";
-import { users } from "@/db/schema";
+import { db, getDatabaseErrorMessage } from "@/db";
+import { members, users } from "@/db/schema";
+import {
+  AUTH_COOKIE_NAME,
+  getAuthCookieOptions,
+  isDatabaseConfigured,
+  signAuthToken,
+  splitFullName,
+  toPublicUser,
+} from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { ilike, or } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
-import jwt from "jsonwebtoken";
 import { z } from "zod";
-
-const JWT_SECRET = process.env.JWT_SECRET || "tu_clave_super_secreta_cambia_esto";
 
 const registerSchema = z.object({
   fullName: z.string().trim().min(2, "Ingresa tu nombre completo").max(120),
@@ -23,7 +28,17 @@ const registerSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    if (!isDatabaseConfigured()) {
+      return NextResponse.json(
+        {
+          error:
+            "No hay conexión con Neon: falta configurar DATABASE_URL en Settings > Secrets.",
+        },
+        { status: 503 }
+      );
+    }
+
+    const body = await req.json().catch(() => null);
     const parsed = registerSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -34,19 +49,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!process.env.DATABASE_URL) {
-      return NextResponse.json(
-        {
-          error:
-            "Base de datos no configurada. Provisiona Cloud SQL o define DATABASE_URL para crear cuentas reales.",
-        },
-        { status: 503 }
-      );
-    }
-
     const { fullName, username, email, password } = parsed.data;
     const cleanUsername = username.toLowerCase();
     const cleanEmail = email.toLowerCase();
+    const { firstName, lastName } = splitFullName(fullName);
+    const passwordHash = await bcrypt.hash(password, 10);
+    const maxAgeSeconds = 60 * 60 * 24 * 7;
 
     const existing = await db
       .select({ id: users.id, username: users.username, email: users.email })
@@ -61,16 +69,32 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    let memberId: number | null = null;
+    try {
+      const [newMember] = await db
+        .insert(members)
+        .values({
+          firstName,
+          lastName,
+          email: cleanEmail,
+          status: "active",
+        })
+        .returning({ id: members.id });
+      memberId = newMember?.id ?? null;
+    } catch (memberErr) {
+      console.warn("No se pudo crear el perfil de miembro asociado:", memberErr);
+    }
 
     const [newUser] = await db
       .insert(users)
       .values({
+        memberId,
         username: cleanUsername,
         email: cleanEmail,
         passwordHash,
         role: "user",
         isActive: true,
+        lastLogin: new Date(),
       })
       .returning({
         id: users.id,
@@ -82,56 +106,39 @@ export async function POST(req: NextRequest) {
 
     if (!newUser) {
       return NextResponse.json(
-        { error: "No se pudo completar el registro en la base de datos" },
+        { error: "No se pudo completar el registro en Neon" },
         { status: 500 }
       );
     }
 
-    const nameParts = fullName.split(/\s+/);
-    const firstName = nameParts[0] || fullName;
-    const lastName = nameParts.slice(1).join(" ") || null;
-
-    const token = jwt.sign(
+    const token = signAuthToken(
       {
         id: newUser.id,
         memberId: newUser.memberId,
-        role: newUser.role,
+        role: newUser.role || "user",
         username: newUser.username,
       },
-      JWT_SECRET,
-      { expiresIn: "7d" }
+      maxAgeSeconds
     );
 
     const cookieStore = await cookies();
-    cookieStore.set("auth_token", token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 60 * 60 * 24 * 7,
-      path: "/",
-    });
+    cookieStore.set(AUTH_COOKIE_NAME, token, getAuthCookieOptions(maxAgeSeconds, req));
 
     return NextResponse.json(
       {
         success: true,
-        user: {
-          id: newUser.id,
-          memberId: newUser.memberId,
-          username: newUser.username,
-          email: newUser.email,
-          role: newUser.role,
+        user: toPublicUser({
+          ...newUser,
           firstName,
           lastName,
           photoUrl: null,
-        },
+        }),
       },
       { status: 201 }
     );
   } catch (error) {
     console.error("Error en POST /api/auth/register:", error);
-    return NextResponse.json(
-      { error: "Error interno al registrar la cuenta" },
-      { status: 500 }
-    );
+    const dbErr = getDatabaseErrorMessage(error);
+    return NextResponse.json({ error: dbErr.message }, { status: dbErr.status });
   }
 }

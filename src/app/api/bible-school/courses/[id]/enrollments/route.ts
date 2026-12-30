@@ -5,10 +5,11 @@ import { eq } from "drizzle-orm";
 
 export async function GET(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const courseId = parseInt(params.id);
+    const { id: rawId } = await params;
+    const courseId = parseInt(rawId);
 
     if (isNaN(courseId)) {
       return NextResponse.json({ error: "ID de curso inválido" }, { status: 400 });

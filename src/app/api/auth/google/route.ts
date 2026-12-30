@@ -1,21 +1,43 @@
-import { NextResponse } from "next/server";
+import {
+  OAUTH_CALLBACK_PATH,
+  OAUTH_NONCE_COOKIE_NAME,
+  createOAuthChallenge,
+  getOAuthRedirectUri,
+  isSecureRequest,
+} from "@/lib/auth";
+import { cookies } from "next/headers";
+import { NextRequest, NextResponse } from "next/server";
 
-export async function GET() {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const appUrl = process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL;
+export async function GET(req: NextRequest) {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  const redirectUri = getOAuthRedirectUri(req);
 
-  if (!clientId) {
+  if (!clientId || !clientSecret) {
     return NextResponse.json(
       {
         configured: false,
+        redirectUri,
         error:
-          "El acceso con Google requiere configurar GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en las variables de entorno.",
+          "El acceso con Google requiere configurar GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en Settings > Secrets.",
       },
       { status: 503 }
     );
   }
 
-  const redirectUri = `${appUrl || "http://localhost:3000"}/api/auth/google/callback`;
+  const { state, nonce, codeChallenge } = createOAuthChallenge();
+  const secure = isSecureRequest(req);
+
+  const cookieStore = await cookies();
+  cookieStore.set(OAUTH_NONCE_COOKIE_NAME, nonce, {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? "none" : "lax",
+    ...(secure ? { partitioned: true } : {}),
+    path: OAUTH_CALLBACK_PATH,
+    maxAge: 600,
+  });
+
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -23,6 +45,9 @@ export async function GET() {
     scope: "openid email profile",
     access_type: "online",
     prompt: "select_account",
+    state,
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256",
   });
 
   return NextResponse.json({

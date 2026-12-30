@@ -1,41 +1,38 @@
 import { db } from "@/db";
 import { users, members } from "@/db/schema";
+import {
+  AUTH_COOKIE_NAME,
+  getAuthCookieOptions,
+  isDatabaseConfigured,
+  toPublicUser,
+  verifyAuthToken,
+} from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { cookies } from "next/headers";
-import jwt from "jsonwebtoken";
-
-const JWT_SECRET = process.env.JWT_SECRET || "tu_clave_super_secreta_cambia_esto";
-
-interface JwtPayload {
-  id: string | number;
-}
 
 export async function GET(req: NextRequest) {
   try {
+    if (!isDatabaseConfigured()) {
+      return NextResponse.json({ user: null, error: "DATABASE_URL no configurada" }, { status: 200 });
+    }
+
     const cookieStore = await cookies();
-    const token = cookieStore.get("auth_token")?.value;
+    const token = cookieStore.get(AUTH_COOKIE_NAME)?.value;
 
     if (!token) {
       return NextResponse.json({ user: null }, { status: 200 });
     }
 
-    // Verificar token JWT
-    let decoded: JwtPayload;
-    try {
-      decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
-    } catch (error) {
+    const decoded = verifyAuthToken(token);
+    if (!decoded) {
+      cookieStore.set(AUTH_COOKIE_NAME, "", {
+        ...getAuthCookieOptions(0, req),
+        maxAge: 0,
+      });
       return NextResponse.json({ user: null }, { status: 200 });
     }
 
-    // Asegurar que el ID sea numérico para Drizzle
-    const userId = Number(decoded.id);
-
-    if (isNaN(userId)) {
-      return NextResponse.json({ user: null }, { status: 200 });
-    }
-
-    // Obtener datos del usuario desde la base de datos
     const result = await db
       .select({
         id: users.id,
@@ -50,14 +47,19 @@ export async function GET(req: NextRequest) {
       })
       .from(users)
       .leftJoin(members, eq(users.memberId, members.id))
-      .where(eq(users.id, userId))
+      .where(eq(users.id, decoded.id))
       .limit(1);
 
-    if (result.length === 0) {
+    const userRow = result[0];
+    if (!userRow || userRow.isActive === false) {
+      cookieStore.set(AUTH_COOKIE_NAME, "", {
+        ...getAuthCookieOptions(0, req),
+        maxAge: 0,
+      });
       return NextResponse.json({ user: null }, { status: 200 });
     }
 
-    return NextResponse.json({ user: result[0] });
+    return NextResponse.json({ user: toPublicUser(userRow) });
   } catch (error) {
     console.error("Error en GET /api/auth/me:", error);
     return NextResponse.json({ user: null }, { status: 200 });

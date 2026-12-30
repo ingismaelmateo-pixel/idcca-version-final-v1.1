@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { 
   Settings, User, Shield, Key, Eye, EyeOff, 
   Save, Check, AlertCircle, X, Users, Lock,
   History, Calendar, Globe, Palette, Image as ImageIcon
 } from "lucide-react";
 import { formatDate } from "@/lib/utils";
+import { useAuth } from "@/context/AuthContext";
 
 // Interfaces para los datos reales
 interface AuditLog {
@@ -38,6 +39,7 @@ const roleLabels: Record<string, string> = {
 };
 
 export default function ConfiguracionPage() {
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<"general" | "security" | "audit">("general");
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -72,29 +74,27 @@ export default function ConfiguracionPage() {
   // ============================================================
   // FETCH DATA REAL
   // ============================================================
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/settings');
-      const data = await res.json();
-      
-      setLogs(data.logs || []);
-      setRoleCounts(data.roleCounts || []);
-    } catch (e) {
-      console.error("Error fetching settings:", e);
-      showToast("Error al cargar configuración", "error");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    fetchData();
-    
-    // Simular el ID del usuario logueado (En producción, esto vendrá de tu sistema de autenticación)
-    // Por ahora, asumimos que el usuario admin tiene ID 1
-    setSecurityForm(prev => ({ ...prev, userId: "1" }));
-  }, [fetchData]);
+    let active = true;
+    const loadSettings = async () => {
+      try {
+        const res = await fetch('/api/settings');
+        const data = await res.json();
+        if (!active) return;
+        setLogs(data.logs || []);
+        setRoleCounts(data.roleCounts || []);
+      } catch (e) {
+        console.error("Error fetching settings:", e);
+        if (active) showToast("Error al cargar configuración", "error");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void loadSettings();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // ============================================================
   // HANDLE GENERAL
@@ -126,7 +126,7 @@ export default function ConfiguracionPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: parseInt(securityForm.userId),
+          userId: user?.id ?? (securityForm.userId ? parseInt(securityForm.userId, 10) : undefined),
           currentPassword: securityForm.currentPassword,
           newPassword: securityForm.newPassword,
         }),

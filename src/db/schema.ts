@@ -501,6 +501,7 @@ export const users = pgTable("users", {
   role: roleEnum("role").default("user"),
   isActive: boolean("is_active").default(true),
   twoFactorEnabled: boolean("two_factor_enabled").default(false),
+  mustChangePassword: boolean("must_change_password").notNull().default(false),
   lastLogin: timestamp("last_login"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),

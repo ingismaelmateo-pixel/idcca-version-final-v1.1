@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import {
   LayoutDashboard,
@@ -69,11 +69,11 @@ const routeMap: Record<string, string> = {
   settings: "/configuracion",
 };
 
-const navGroups = [
+const navGroups: { title: string; items: NavItem[] }[] = [
   {
     title: "Principal",
     items: [
-      { label: "Dashboard", icon: <LayoutDashboard size={16} />, id: "dashboard", roles: ["admin", "pastor", "secretary", "treasurer", "leader", "teacher", "reception", "user"] },
+      { label: "Dashboard", icon: <LayoutDashboard size={16} />, id: "dashboard", roles: ["admin", "pastor_general", "pastor", "secretary", "treasurer", "leader", "teacher", "reception", "user"] },
     ],
   },
   {
@@ -83,37 +83,37 @@ const navGroups = [
         label: "Miembros",
         icon: <Users size={16} />,
         id: "members",
-        roles: ["admin", "pastor", "secretary", "leader"],
+        roles: ["admin", "pastor_general", "pastor", "secretary", "leader"],
         children: [
           { label: "Lista de Miembros", id: "members-list" },
           { label: "Agregar Miembro", id: "members-add" },
           { label: "Árbol Familiar", id: "members-family" },
         ],
       },
-      { label: "Visitantes", icon: <UserPlus size={16} />, id: "visitors", roles: ["admin", "pastor", "secretary"] },
-      { label: "Ministerios", icon: <UsersRound size={16} />, id: "ministries", roles: ["admin", "pastor", "leader"] },
+      { label: "Visitantes", icon: <UserPlus size={16} />, id: "visitors", roles: ["admin", "pastor_general", "pastor", "secretary", "reception"] },
+      { label: "Ministerios", icon: <UsersRound size={16} />, id: "ministries", roles: ["admin", "pastor_general", "pastor", "leader"] },
     ],
   },
   {
     title: "Formación",
     items: [
-      { label: "Escuela Bíblica", icon: <BookOpen size={16} />, id: "bible-school", roles: ["admin", "pastor", "teacher"] },
-      { label: "Sermones", icon: <Mic2 size={16} />, id: "sermons", roles: ["admin", "pastor", "user"] },
-      { label: "Biblioteca", icon: <Library size={16} />, id: "library", roles: ["admin", "pastor", "user"] },
+      { label: "Escuela Bíblica", icon: <BookOpen size={16} />, id: "bible-school", roles: ["admin", "pastor_general", "pastor", "teacher"] },
+      { label: "Sermones", icon: <Mic2 size={16} />, id: "sermons", roles: ["admin", "pastor_general", "pastor", "user"] },
+      { label: "Biblioteca", icon: <Library size={16} />, id: "library", roles: ["admin", "pastor_general", "pastor", "user"] },
     ],
   },
   {
     title: "Infancia",
     items: [
-      { label: "Escuela Dominical", icon: <Baby size={16} />, id: "sunday-school", roles: ["admin", "pastor", "teacher"] },
+      { label: "Escuela Dominical", icon: <Baby size={16} />, id: "sunday-school", roles: ["admin", "pastor_general", "pastor", "teacher"] },
     ],
   },
   {
     title: "Actividades",
     items: [
-      { label: "Eventos", icon: <Calendar size={16} />, id: "events", roles: ["admin", "pastor", "user"] },
-      { label: "Asistencia", icon: <BookOpen size={16} />, id: "attendance", roles: ["admin", "pastor", "secretary"] },
-      { label: "Agenda Pastoral", icon: <Church size={16} />, id: "pastoral", roles: ["admin", "pastor"] },
+      { label: "Eventos", icon: <Calendar size={16} />, id: "events", roles: ["admin", "pastor_general", "pastor", "reception", "user"] },
+      { label: "Asistencia", icon: <BookOpen size={16} />, id: "attendance", roles: ["admin", "pastor_general", "pastor", "secretary"] },
+      { label: "Agenda Pastoral", icon: <Church size={16} />, id: "pastoral", roles: ["admin", "pastor_general", "pastor"] },
     ],
   },
   {
@@ -123,7 +123,7 @@ const navGroups = [
         label: "Finanzas",
         icon: <DollarSign size={16} />,
         id: "finance",
-        roles: ["admin", "pastor", "treasurer"],
+        roles: ["admin", "pastor_general", "pastor", "treasurer"],
         children: [
           { label: "Gestión Financiera", id: "finance" },
           { label: "Tesorería", id: "treasury" },
@@ -134,25 +134,25 @@ const navGroups = [
   {
     title: "Recursos",
     items: [
-      { label: "Inventario", icon: <Package size={16} />, id: "inventory", roles: ["admin", "pastor"] },
-      { label: "Recursos Humanos", icon: <Users size={16} />, id: "hr", roles: ["admin"] },
+      { label: "Inventario", icon: <Package size={16} />, id: "inventory", roles: ["admin", "pastor_general", "pastor"] },
+      { label: "Recursos Humanos", icon: <Users size={16} />, id: "hr", roles: ["admin", "pastor_general"] },
     ],
   },
   {
     title: "Pastoral",
     items: [
-      { label: "Oraciones", icon: <HandHeart size={16} />, id: "prayer", roles: ["admin", "pastor", "user"] },
-      { label: "Consejería", icon: <Heart size={16} />, id: "counseling", roles: ["admin", "pastor"] },
-      { label: "Comunicación", icon: <MessageSquare size={16} />, id: "communication", roles: ["admin", "pastor", "secretary"] },
+      { label: "Oraciones", icon: <HandHeart size={16} />, id: "prayer", roles: ["admin", "pastor_general", "pastor", "user"] },
+      { label: "Consejería", icon: <Heart size={16} />, id: "counseling", roles: ["admin", "pastor_general", "pastor"] },
+      { label: "Comunicación", icon: <MessageSquare size={16} />, id: "communication", roles: ["admin", "pastor_general", "pastor", "secretary"] },
     ],
   },
   {
     title: "Reportes",
     items: [
-      { label: "Anuncios", icon: <Bell size={16} />, id: "announcements", roles: ["admin", "pastor", "secretary"] },
-      { label: "Reportes", icon: <BarChart3 size={16} />, id: "reports", roles: ["admin", "pastor", "treasurer"] },
-      { label: "Documentos", icon: <FileText size={16} />, id: "documents", roles: ["admin", "pastor", "secretary"] },
-      { label: "IA Asistente", icon: <Sparkles size={16} />, id: "ai", roles: ["admin", "pastor"] },
+      { label: "Anuncios", icon: <Bell size={16} />, id: "announcements", roles: ["admin", "pastor_general", "pastor", "secretary"] },
+      { label: "Reportes", icon: <BarChart3 size={16} />, id: "reports", roles: ["admin", "pastor_general", "pastor", "treasurer"] },
+      { label: "Documentos", icon: <FileText size={16} />, id: "documents", roles: ["admin", "pastor_general", "pastor", "secretary"] },
+      { label: "IA Asistente", icon: <Sparkles size={16} />, id: "ai", roles: ["admin", "pastor_general", "pastor"] },
     ],
   },
 ];
@@ -167,36 +167,26 @@ export default function Sidebar({ activeSection, onNavigate }: SidebarProps) {
   const pathname = usePathname();
   const { user } = useAuth(); 
   
-  const [expandedItems, setExpandedItems] = useState<string[]>(['members', 'finance']);
+  const [manualToggles, setManualToggles] = useState<Record<string, boolean>>({});
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const userRole = user?.role || "user";
 
-  useEffect(() => {
+  const isGroupExpanded = (id: string) => {
+    if (id in manualToggles) return manualToggles[id];
     const currentPath = pathname || '';
-    const groupsToExpand = ['members', 'finance'];
-    
-    if (currentPath.includes('/miembros')) groupsToExpand.push('members');
-    if (currentPath.includes('/finanzas')) groupsToExpand.push('finance');
-    if (currentPath.includes('/tesoreria')) groupsToExpand.push('finance');
-    if (currentPath.includes('/escuela-biblica')) groupsToExpand.push('bible-school');
-    if (currentPath.includes('/biblioteca')) groupsToExpand.push('bible-school'); // 🔥 NUEVO: Expande Formación cuando estés en Biblioteca
-    if (currentPath.includes('/escuela-dominical')) groupsToExpand.push('sunday-school');
-    if (currentPath.includes('/rrhh')) groupsToExpand.push('hr');
-    
-    setExpandedItems(prev => {
-      const newItems = [...prev];
-      groupsToExpand.forEach(group => {
-        if (!newItems.includes(group)) newItems.push(group);
-      });
-      return newItems;
-    });
-  }, [pathname]);
+    if (id === 'members' || id === 'finance') return true;
+    if (id === 'bible-school' && (currentPath.includes('/escuela-biblica') || currentPath.includes('/biblioteca'))) return true;
+    if (id === 'sunday-school' && currentPath.includes('/escuela-dominical')) return true;
+    if (id === 'hr' && currentPath.includes('/rrhh')) return true;
+    return false;
+  };
 
   const toggleExpanded = (id: string) => {
-    setExpandedItems((prev) =>
-      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
-    );
+    setManualToggles((prev) => ({
+      ...prev,
+      [id]: !isGroupExpanded(id),
+    }));
   };
 
   const handleNavigate = (id: string) => {
@@ -229,7 +219,7 @@ export default function Sidebar({ activeSection, onNavigate }: SidebarProps) {
     return item.roles.includes(userRole);
   };
 
-  const SidebarContent = () => (
+  const sidebarContent = (
     <div className="flex flex-col h-full">
       {/* Logo */}
       <div className="px-4 py-5 border-b border-white/10">
@@ -271,13 +261,13 @@ export default function Sidebar({ activeSection, onNavigate }: SidebarProps) {
                         <ChevronDown
                           size={14}
                           className={`transition-transform duration-200 ${
-                            expandedItems.includes(item.id) ? "rotate-180" : ""
+                            isGroupExpanded(item.id) ? "rotate-180" : ""
                           }`}
                         />
                       </button>
-                      {expandedItems.includes(item.id) && (
+                      {isGroupExpanded(item.id) && (
                         <div className="ml-7 mt-0.5 space-y-0.5">
-                          {item.children.filter((child: any) => !child.roles || child.roles.includes(userRole)).map((child: any) => (
+                          {item.children.filter((child) => !child.roles || child.roles.includes(userRole)).map((child) => (
                             <button
                               key={child.id}
                               type="button"
@@ -358,11 +348,11 @@ export default function Sidebar({ activeSection, onNavigate }: SidebarProps) {
         >
           <X size={20} />
         </button>
-        <SidebarContent />
+        {sidebarContent}
       </div>
 
       <div className="hidden lg:flex flex-col w-64 sidebar fixed left-0 top-0 h-full z-30 flex-shrink-0">
-        <SidebarContent />
+        {sidebarContent}
       </div>
     </>
   );
